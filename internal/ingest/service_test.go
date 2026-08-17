@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/convin/webhook-ingest/internal/testutil"
 )
@@ -121,4 +122,57 @@ func TestConcurrentDuplicateDeliveryIsIdempotent(t *testing.T) {
 	if eventCount != 1 {
 		t.Fatalf("stored %d copies of event, want 1", eventCount)
 	}
+}
+func TestRecordingProcessingSurvivesRequestCancellation(t *testing.T) {
+	srv, st := testutil.NewServer(t)
+	eventID, callID, accountID := testutil.IDs(t, st)
+
+	body := eventJSON(eventID, callID, accountID)
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+
+	req, err := http.NewRequestWithContext(
+		reqCtx,
+		http.MethodPost,
+		srv.URL+"/webhooks/calls",
+		strings.NewReader(body),
+	)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	cancel()
+
+	ctx := context.Background()
+
+	// Wait for the asynchronous recording work.
+	for i := 0; i < 20; i++ {
+		var processed bool
+
+		err := st.Pool().QueryRow(
+			ctx,
+			`SELECT recording_processed FROM calls WHERE call_id = $1`,
+			callID,
+		).Scan(&processed)
+
+		if err != nil {
+			t.Fatalf("check recording: %v", err)
+		}
+
+		if processed {
+			return
+		}
+
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	t.Fatal("recording was not marked processed after request cancellation")
 }

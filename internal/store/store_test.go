@@ -26,8 +26,12 @@ func TestInsertEventThenExists(t *testing.T) {
 		t.Fatal("expected event to be absent before insert")
 	}
 
-	if err := s.InsertEvent(ctx, evt); err != nil {
+	inserted, err := s.InsertEvent(ctx, evt)
+	if err != nil {
 		t.Fatalf("InsertEvent: %v", err)
+	}
+	if !inserted {
+		t.Fatal("expected event to be inserted")
 	}
 
 	exists, err = s.EventExists(ctx, eventID)
@@ -70,18 +74,26 @@ func TestUpsertCallThenMarkRecordingProcessed(t *testing.T) {
 		Status: "completed", DurationSec: 10,
 		RecordingURL: "https://example.com/a.wav", Payload: []byte(`{}`),
 	}
+
 	if err := s.UpsertCall(ctx, evt); err != nil {
 		t.Fatalf("UpsertCall: %v", err)
 	}
+
 	if err := s.MarkRecordingProcessed(ctx, callID); err != nil {
 		t.Fatalf("MarkRecordingProcessed: %v", err)
 	}
 
 	var processed bool
-	row := s.Pool().QueryRow(ctx, `SELECT recording_processed FROM calls WHERE call_id = $1`, callID)
+	row := s.Pool().QueryRow(
+		ctx,
+		`SELECT recording_processed FROM calls WHERE call_id = $1`,
+		callID,
+	)
+
 	if err := row.Scan(&processed); err != nil {
 		t.Fatalf("scan: %v", err)
 	}
+
 	if !processed {
 		t.Fatal("expected recording_processed to be true")
 	}
